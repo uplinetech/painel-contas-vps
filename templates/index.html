@@ -1,0 +1,378 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>{{ 'Admin — Painel de Contas' if mode == 'admin' else 'Painel de Contas' }}</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='styles.css') }}" />
+  <script>
+    window.PANEL_MODE = "{{ mode }}";
+  </script>
+</head>
+<body>
+  <!-- Tela de Bloqueio / Senha -->
+  <div id="auth-screen" class="auth-screen hidden">
+    <div class="auth-card">
+      <div class="auth-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="36" height="36" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+      </div>
+      <h1 id="auth-title">Painel Protegido</h1>
+      <p id="auth-subtitle" class="muted">
+        Digite a senha para acessar suas contas.
+      </p>
+
+      <form id="auth-form" autocomplete="off">
+        <div class="field">
+          <label for="master-password">Senha</label>
+          <div class="input-with-btn">
+            <input
+              id="master-password"
+              type="password"
+              placeholder="Digite a senha..."
+              required
+              minlength="4"
+            />
+            <button type="button" class="icon-btn" id="toggle-auth-pass" title="Mostrar/ocultar senha" aria-label="Mostrar/ocultar senha">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
+            </button>
+          </div>
+        </div>
+
+        <div id="confirm-password-group" class="field hidden">
+          <label for="confirm-password">Confirmar senha</label>
+          <input
+            id="confirm-password"
+            type="password"
+            placeholder="Repita a senha..."
+            minlength="4"
+          />
+        </div>
+
+        <p id="auth-error" class="error-text hidden"></p>
+
+        <button type="submit" class="btn btn-primary btn-block" id="auth-submit">
+          Entrar
+        </button>
+      </form>
+
+      <p class="auth-hint muted">
+        Os dados ficam salvos no servidor em banco SQLite.
+      </p>
+    </div>
+  </div>
+
+  <!-- Aplicação Principal -->
+  <div id="app-screen" class="app hidden">
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+        </span>
+        <div>
+          <h1>{{ 'Painel Admin' if mode == 'admin' else 'Painel de Contas' }}</h1>
+          <span class="muted small">{{ 'Gerenciamento completo (SQLite)' if mode == 'admin' else 'Consulta rápida de contas' }}</span>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        {% if mode == 'admin' %}
+        <a href="/" class="btn btn-secondary" style="text-decoration:none;">Ver painel</a>
+        <button id="btn-import-backup" class="btn btn-secondary" title="Restaurar backup JSON">
+          Restaurar backup
+        </button>
+        <input type="file" id="file-import-backup" accept=".json" class="hidden" />
+        {% endif %}
+
+        <button id="btn-download-txt-direct" class="btn btn-secondary" title="Baixar contas visíveis em TXT (login;senha;2fa)">
+          Baixar .txt
+        </button>
+
+        {% if mode == 'admin' %}
+        <div class="dropdown">
+          <button id="btn-backup-menu" class="btn btn-secondary">
+            Baixar backup ▾
+          </button>
+          <div id="backup-dropdown" class="dropdown-menu hidden">
+            <button type="button" data-export="json">Baixar JSON (completo)</button>
+            <button type="button" data-export="txt">Baixar TXT (login;senha;2fa)</button>
+            <button type="button" data-export="csv">Baixar CSV (planilha)</button>
+          </div>
+        </div>
+
+        <button id="btn-change-pass" class="btn btn-secondary" title="Alterar senhas">
+          Trocar senha
+        </button>
+        {% else %}
+        <a href="/admin" class="btn btn-secondary" style="text-decoration:none;">Painel Admin</a>
+        {% endif %}
+
+        <button id="btn-lock" class="btn btn-danger-outline" title="Sair do painel">
+          Sair
+        </button>
+      </div>
+    </header>
+
+    <main class="container">
+      <!-- Cards de Resumo / Filtro rápido -->
+      <section class="stats-grid" aria-label="Resumo por status">
+        <button class="stat-card active" data-status-filter="todas">
+          <span class="stat-label">Todas</span>
+          <span class="stat-value" id="count-todas">0</span>
+        </button>
+        <button class="stat-card stat-ativa" data-status-filter="ativa">
+          <span class="stat-label">Ativa</span>
+          <span class="stat-value" id="count-ativa">0</span>
+        </button>
+        <button class="stat-card stat-desativada" data-status-filter="desativada">
+          <span class="stat-label">Desativada</span>
+          <span class="stat-value" id="count-desativada">0</span>
+        </button>
+        <button class="stat-card stat-reposicao" data-status-filter="reposição">
+          <span class="stat-label">Reposição</span>
+          <span class="stat-value" id="count-reposicao">0</span>
+        </button>
+        <button class="stat-card stat-erro-dados" data-status-filter="erro de dados">
+          <span class="stat-label">Erro de dados</span>
+          <span class="stat-value" id="count-erro-dados">0</span>
+        </button>
+      </section>
+
+      <!-- Barra de Ações -->
+      <section class="toolbar">
+        <div class="search-box">
+          <span class="search-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+          </span>
+          <input
+            id="search-input"
+            type="search"
+            placeholder="Buscar por login, 2FA ou observação..."
+          />
+        </div>
+
+        <select id="status-filter" aria-label="Filtrar por status">
+          <option value="todas">Todos os status</option>
+          <option value="ativa">Ativa</option>
+          <option value="desativada">Desativada</option>
+          <option value="reposição">Reposição</option>
+          <option value="erro de dados">Erro de dados</option>
+        </select>
+
+        {% if mode == 'admin' %}
+        <button id="btn-bulk-add" class="btn btn-secondary">
+          + Importar lista
+        </button>
+        <button id="btn-add" class="btn btn-primary">
+          + Nova conta
+        </button>
+        {% endif %}
+      </section>
+
+      <!-- Tabela de Contas -->
+      <section class="card table-card">
+        <div class="table-wrapper">
+          <table>
+            <thead>
+              <tr>
+                <th>ID</th>
+                <th>Login</th>
+                <th>Senha</th>
+                <th>2FA</th>
+                <th>Status</th>
+                <th>Observação</th>
+                <th class="col-actions">Ações</th>
+              </tr>
+            </thead>
+            <tbody id="accounts-tbody"></tbody>
+          </table>
+        </div>
+        <div id="empty-state" class="empty-state hidden">
+          <p>Nenhuma conta encontrada.</p>
+          <span class="muted small">Adicione uma conta ou importe no formato <code>login;senha;2fa</code>.</span>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Modal: Adicionar / Editar Conta -->
+  <div id="account-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="account-modal-title">
+    <div class="modal-backdrop" data-close-modal="account-modal"></div>
+    <div class="modal-content">
+      <div class="modal-header">
+        <h2 id="account-modal-title">Nova conta</h2>
+        <button type="button" class="icon-btn" data-close-modal="account-modal" aria-label="Fechar">✕</button>
+      </div>
+      <form id="account-form" autocomplete="off">
+        <input type="hidden" id="account-id" />
+
+        <div class="field">
+          <label for="quick-paste">Colar rápido (opcional: <code>login;senha;2fa</code>)</label>
+          <input
+            id="quick-paste"
+            type="text"
+            placeholder="usuario@email.com;minhasenha;ABCD1234"
+          />
+        </div>
+
+        <div class="field">
+          <label for="acc-login">Login *</label>
+          <input id="acc-login" type="text" required placeholder="email ou usuário" />
+        </div>
+
+        <div class="field">
+          <label for="acc-password">Senha *</label>
+          <input id="acc-password" type="text" required placeholder="senha da conta" />
+        </div>
+
+        <div class="field">
+          <label for="acc-2fa">2FA</label>
+          <input id="acc-2fa" type="text" placeholder="chave ou código 2FA (opcional)" />
+        </div>
+
+        <div class="field">
+          <label for="acc-status">Status *</label>
+          <select id="acc-status" required>
+            <option value="ativa">Ativa</option>
+            <option value="desativada">Desativada</option>
+            <option value="reposição">Reposição</option>
+            <option value="erro de dados">Erro de dados</option>
+          </select>
+        </div>
+
+        <div class="field">
+          <label for="acc-note">Observação</label>
+          <input id="acc-note" type="text" placeholder="Ex.: conta principal, cliente X..." />
+        </div>
+
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" data-close-modal="account-modal">Cancelar</button>
+          <button type="submit" class="btn btn-primary">Salvar</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal: Importar em massa -->
+  <div id="bulk-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="bulk-modal-title">
+    <div class="modal-backdrop" data-close-modal="bulk-modal"></div>
+    <div class="modal-content">
+      <div class="modal-header">
+        <h2 id="bulk-modal-title">Importar lista</h2>
+        <button type="button" class="icon-btn" data-close-modal="bulk-modal" aria-label="Fechar">✕</button>
+      </div>
+      <form id="bulk-form">
+        <div class="field">
+          <label for="bulk-status">Status inicial</label>
+          <select id="bulk-status">
+            <option value="ativa">Ativa</option>
+            <option value="desativada">Desativada</option>
+            <option value="reposição">Reposição</option>
+            <option value="erro de dados">Erro de dados</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="bulk-textarea">Cole uma conta por linha no formato <code>login;senha;2fa</code></label>
+          <textarea
+            id="bulk-textarea"
+            rows="8"
+            placeholder="user1@email.com;senha1;2FA1&#10;user2@email.com;senha2;2FA2"
+            required
+          ></textarea>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" data-close-modal="bulk-modal">Cancelar</button>
+          <button type="submit" class="btn btn-primary">Importar contas</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal: Notas da conta (Admin e Usuário separados) -->
+  <div id="note-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="note-modal-title">
+    <div class="modal-backdrop" data-close-modal="note-modal"></div>
+    <div class="modal-content">
+      <div class="modal-header">
+        <h2 id="note-modal-title">Notas da conta</h2>
+        <button type="button" class="icon-btn" data-close-modal="note-modal" aria-label="Fechar">✕</button>
+      </div>
+      <form id="note-form">
+        <input type="hidden" id="note-account-id" />
+        <div class="field">
+          <label for="note-user-textarea">
+            Nota do Usuário {% if mode == 'admin' %}<span class="small">(somente leitura)</span>{% endif %}
+          </label>
+          <textarea
+            id="note-user-textarea"
+            rows="3"
+            placeholder="Nota escrita pelo usuário..."
+            {% if mode == 'admin' %}readonly{% endif %}
+          ></textarea>
+        </div>
+        <div class="field">
+          <label for="note-admin-textarea">
+            Nota do Admin {% if mode != 'admin' %}<span class="small">(somente leitura)</span>{% endif %}
+          </label>
+          <textarea
+            id="note-admin-textarea"
+            rows="3"
+            placeholder="Nota escrita pelo administrador..."
+            {% if mode != 'admin' %}readonly{% endif %}
+          ></textarea>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" data-close-modal="note-modal">Fechar</button>
+          <button type="submit" class="btn btn-primary">
+            {{ 'Salvar nota do Admin' if mode == 'admin' else 'Salvar nota do Usuário' }}
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal: Confirmação personalizada -->
+  <div id="confirm-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="confirm-modal-title">
+    <div class="modal-backdrop" id="confirm-backdrop"></div>
+    <div class="modal-content modal-confirm">
+      <div class="modal-header">
+        <h2 id="confirm-modal-title">Confirmar ação</h2>
+        <button type="button" class="icon-btn" id="confirm-close" aria-label="Fechar">✕</button>
+      </div>
+      <p id="confirm-modal-message" class="muted" style="margin: 0 0 8px; line-height: 1.5;"></p>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary" id="confirm-cancel">Cancelar</button>
+        <button type="button" class="btn btn-primary" id="confirm-ok">Confirmar</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Trocar senha -->
+  <div id="pass-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="pass-modal-title">
+    <div class="modal-backdrop" data-close-modal="pass-modal"></div>
+    <div class="modal-content">
+      <div class="modal-header">
+        <h2 id="pass-modal-title">Trocar senha</h2>
+        <button type="button" class="icon-btn" data-close-modal="pass-modal" aria-label="Fechar">✕</button>
+      </div>
+      <form id="pass-form" autocomplete="off">
+        <div class="field">
+          <label for="new-master-password">Nova senha</label>
+          <input id="new-master-password" type="password" required minlength="4" />
+        </div>
+        <div class="field">
+          <label for="confirm-new-master-password">Confirmar nova senha</label>
+          <input id="confirm-new-master-password" type="password" required minlength="4" />
+        </div>
+        <p id="pass-error" class="error-text hidden"></p>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" data-close-modal="pass-modal">Cancelar</button>
+          <button type="submit" class="btn btn-primary">Atualizar senha</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+  <script src="{{ url_for('static', filename='app.js') }}"></script>
+</body>
+</html>
