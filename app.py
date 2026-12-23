@@ -10,6 +10,7 @@ import secrets
 import sqlite3
 import struct
 import time
+import zipfile
 from datetime import datetime, timezone
 from functools import wraps
 from urllib.parse import parse_qs, urlparse
@@ -743,6 +744,57 @@ def export_backup(fmt: str):
             "\ufeff" + buf.getvalue(),
             mimetype="text/csv; charset=utf-8",
             headers={"Content-Disposition": f'attachment; filename="backup-contas-{date_stamp}.csv"'},
+        )
+
+    if fmt == "zip":
+        mem = io.BytesIO()
+        with zipfile.ZipFile(mem, "w", zipfile.ZIP_DEFLATED) as zf:
+            payload = json.dumps(
+                {
+                    "exportedAt": utc_now(),
+                    "total": len(accounts),
+                    "accounts": accounts,
+                },
+                ensure_ascii=False,
+                indent=2,
+            )
+            zf.writestr("backup.json", payload)
+
+            if os.path.exists(DB_PATH):
+                src = sqlite3.connect(DB_PATH)
+                try:
+                    tmp_path = os.path.join(DATA_DIR, f".backup_{secrets.token_hex(4)}.db")
+                    dst = sqlite3.connect(tmp_path)
+                    try:
+                        src.backup(dst)
+                    finally:
+                        dst.close()
+                    with open(tmp_path, "rb") as f:
+                        zf.writestr("contas.db", f.read())
+                finally:
+                    src.close()
+                    if os.path.exists(tmp_path):
+                        try:
+                            os.remove(tmp_path)
+                        except OSError:
+                            pass
+
+            file_rows = get_db().execute(
+                "SELECT id, file_name, file_stored FROM accounts WHERE file_stored != ''"
+            ).fetchall()
+            for r in file_rows:
+                stored = os.path.basename(r["file_stored"])
+                full_path = os.path.join(UPLOAD_DIR, stored)
+                if os.path.exists(full_path):
+                    orig = os.path.basename(r["file_name"] or stored)
+                    arcname = f"uploads/{r['id']}_{orig}"
+                    zf.write(full_path, arcname=arcname)
+
+        mem.seek(0)
+        return Response(
+            mem.getvalue(),
+            mimetype="application/zip",
+            headers={"Content-Disposition": f'attachment; filename="backup-completo-{date_stamp}.zip"'},
         )
 
     return jsonify({"error": "Formato inválido."}), 400
