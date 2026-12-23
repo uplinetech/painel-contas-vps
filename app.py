@@ -21,12 +21,15 @@ from flask import (
     jsonify,
     render_template,
     request,
+    send_from_directory,
     session,
 )
 from werkzeug.security import check_password_hash, generate_password_hash
+from werkzeug.utils import secure_filename
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DATA_DIR = os.environ.get("DATA_DIR", os.path.join(BASE_DIR, "data"))
+UPLOAD_DIR = os.path.join(DATA_DIR, "uploads")
 DB_PATH = os.path.join(DATA_DIR, "contas.db")
 SECRET_KEY_PATH = os.path.join(DATA_DIR, ".secret_key")
 
@@ -57,6 +60,7 @@ app = Flask(__name__)
 app.config["SECRET_KEY"] = load_secret_key()
 app.config["SESSION_COOKIE_HTTPONLY"] = True
 app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
+app.config["MAX_CONTENT_LENGTH"] = 16 * 1024 * 1024  # 16 MB
 
 
 def utc_now() -> str:
@@ -117,6 +121,11 @@ def init_db():
     cols = [row[1] for row in conn.execute("PRAGMA table_info(accounts)").fetchall()]
     if "admin_note" not in cols:
         conn.execute("ALTER TABLE accounts ADD COLUMN admin_note TEXT NOT NULL DEFAULT ''")
+    if "file_name" not in cols:
+        conn.execute("ALTER TABLE accounts ADD COLUMN file_name TEXT NOT NULL DEFAULT ''")
+    if "file_stored" not in cols:
+        conn.execute("ALTER TABLE accounts ADD COLUMN file_stored TEXT NOT NULL DEFAULT ''")
+    os.makedirs(UPLOAD_DIR, exist_ok=True)
     conn.commit()
     conn.close()
 
@@ -193,6 +202,9 @@ def generate_totp(secret: str, digits: int = 6, interval: int = 30):
 
 def serialize_account(row: sqlite3.Row) -> dict:
     otp_code, otp_remaining = generate_totp(row["twofa"])
+    keys = row.keys()
+    file_stored = row["file_stored"] if "file_stored" in keys else ""
+    file_name = row["file_name"] if "file_name" in keys else ""
     return {
         "id": row["id"],
         "login": row["login"],
@@ -202,7 +214,9 @@ def serialize_account(row: sqlite3.Row) -> dict:
         "otpRemaining": otp_remaining,
         "status": row["status"],
         "note": row["note"],
-        "adminNote": row["admin_note"] if "admin_note" in row.keys() else "",
+        "adminNote": row["admin_note"] if "admin_note" in keys else "",
+        "hasFile": bool(file_stored),
+        "fileName": file_name or "",
         "createdAt": row["created_at"],
         "updatedAt": row["updated_at"],
     }
@@ -494,11 +508,101 @@ def update_account(account_id: int):
 @admin_required
 def delete_account(account_id: int):
     db = get_db()
-    cur = db.execute("DELETE FROM accounts WHERE id = ?", (account_id,))
-    db.commit()
-    if cur.rowcount == 0:
+    row = db.execute("SELECT file_stored FROM accounts WHERE id = ?", (account_id,)).fetchone()
+    if not row:
         return jsonify({"error": "Conta não encontrada."}), 404
+    if row["file_stored"]:
+        path = os.path.join(UPLOAD_DIR, row["file_stored"])
+        if os.path.exists(path):
+            try:
+                os.remove(path)
+            except OSError:
+                pass
+    db.execute("DELETE FROM accounts WHERE id = ?", (account_id,))
+    db.commit()
     return jsonify({"ok": True})
+
+
+@app.route("/api/accounts/<int:account_id>/file", methods=["GET"])
+@login_required
+def download_account_file(account_id: int):
+    row = get_db().execute(
+        "SELECT file_name, file_stored FROM accounts WHERE id = ?", (account_id,)
+    ).fetchone()
+    if not row or not row["file_stored"]:
+        return jsonify({"error": "Nenhum arquivo anexado."}), 404
+    stored = os.path.basename(row["file_stored"])
+    full_path = os.path.join(UPLOAD_DIR, stored)
+    if not os.path.exists(full_path):
+        return jsonify({"error": "Arquivo não encontrado no servidor."}), 404
+    return send_from_directory(
+        UPLOAD_DIR,
+        stored,
+        as_attachment=True,
+        download_name=row["file_name"] or stored,
+    )
+
+
+@app.route("/api/accounts/<int:account_id>/file", methods=["POST"])
+@admin_required
+def upload_account_file(account_id: int):
+    db = get_db()
+    row = db.execute("SELECT id, file_stored FROM accounts WHERE id = ?", (account_id,)).fetchone()
+    if not row:
+        return jsonify({"error": "Conta não encontrada."}), 404
+
+    uploaded = request.files.get("file")
+    if not uploaded or not uploaded.filename:
+        return jsonify({"error": "Nenhum arquivo enviado."}), 400
+
+    original_name = os.path.basename(uploaded.filename).strip()
+    safe_name = secure_filename(original_name) or "arquivo"
+    stored_name = f"{account_id}_{secrets.token_hex(8)}_{safe_name}"
+
+    os.makedirs(UPLOAD_DIR, exist_ok=True)
+    uploaded.save(os.path.join(UPLOAD_DIR, stored_name))
+
+    old_stored = row["file_stored"]
+    if old_stored:
+        old_path = os.path.join(UPLOAD_DIR, os.path.basename(old_stored))
+        if os.path.exists(old_path):
+            try:
+                os.remove(old_path)
+            except OSError:
+                pass
+
+    db.execute(
+        "UPDATE accounts SET file_name = ?, file_stored = ?, updated_at = ? WHERE id = ?",
+        (original_name, stored_name, utc_now(), account_id),
+    )
+    db.commit()
+    updated = db.execute("SELECT * FROM accounts WHERE id = ?", (account_id,)).fetchone()
+    return jsonify(serialize_account(updated))
+
+
+@app.route("/api/accounts/<int:account_id>/file", methods=["DELETE"])
+@admin_required
+def delete_account_file(account_id: int):
+    db = get_db()
+    row = db.execute("SELECT id, file_stored FROM accounts WHERE id = ?", (account_id,)).fetchone()
+    if not row:
+        return jsonify({"error": "Conta não encontrada."}), 404
+
+    if row["file_stored"]:
+        path = os.path.join(UPLOAD_DIR, os.path.basename(row["file_stored"]))
+        if os.path.exists(path):
+            try:
+                os.remove(path)
+            except OSError:
+                pass
+
+    db.execute(
+        "UPDATE accounts SET file_name = '', file_stored = '', updated_at = ? WHERE id = ?",
+        (utc_now(), account_id),
+    )
+    db.commit()
+    updated = db.execute("SELECT * FROM accounts WHERE id = ?", (account_id,)).fetchone()
+    return jsonify(serialize_account(updated))
 
 
 @app.route("/api/backup/export/<fmt>", methods=["GET"])

@@ -253,6 +253,7 @@
     eyeOff: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M9.88 9.88a3 3 0 1 0 4.24 4.24"/><path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c7 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68"/><path d="M6.61 6.61A13.526 13.526 0 0 0 2 12s3 7 10 7a9.74 9.74 0 0 0 5.39-1.61"/><line x1="2" x2="22" y1="2" y2="22"/></svg>`,
     line: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/></svg>`,
     note: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6"/><path d="M8 13h8"/><path d="M8 17h5"/></svg>`,
+    cookie: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a10 10 0 1 0 10 10 4 4 0 0 1-5-5 4 4 0 0 1-5-5"/><path d="M8.5 8.5v.01"/><path d="M16 15.5v.01"/><path d="M12 12v.01"/><path d="M11 17v.01"/><path d="M7 14v.01"/></svg>`,
     edit: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/><path d="m15 5 4 4"/></svg>`,
     trash: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/><line x1="10" x2="10" y1="11" y2="17"/><line x1="14" x2="14" y1="11" y2="17"/></svg>`,
   };
@@ -329,6 +330,11 @@
                 <button type="button" class="icon-btn" data-action="copy-line" title="Copiar login;senha;2fa" aria-label="Copiar linha completa">${ICONS.line}</button>
                 <button type="button" class="icon-btn" data-action="note" title="Notas" aria-label="Notas">${ICONS.note}</button>
                 ${
+                  acc.hasFile
+                    ? `<button type="button" class="icon-btn cookie-btn" data-action="download-file" title="Baixar arquivo: ${escapeHtml(acc.fileName || "cookie")}" aria-label="Baixar arquivo">${ICONS.cookie}</button>`
+                    : ""
+                }
+                ${
                   IS_ADMIN
                     ? `<button type="button" class="icon-btn" data-action="edit" title="Editar" aria-label="Editar">${ICONS.edit}</button>
                        <button type="button" class="icon-btn danger" data-action="delete" title="Excluir" aria-label="Excluir">${ICONS.trash}</button>`
@@ -389,6 +395,9 @@
       $("note-admin-textarea").value = acc.adminNote || "";
       openModal("note-modal");
       setTimeout(() => $(IS_ADMIN ? "note-admin-textarea" : "note-user-textarea").focus(), 50);
+    } else if (action === "download-file") {
+      window.location.href = `/api/accounts/${acc.id}/file`;
+      showToast(`Baixando ${acc.fileName || "arquivo"}...`);
     } else if (action === "edit") {
       openAccountModal(acc);
     } else if (action === "delete") {
@@ -461,9 +470,40 @@
     $("acc-2fa").value = acc ? acc.twofa || "" : "";
     $("acc-status").value = acc ? acc.status : "ativa";
     $("acc-note").value = acc ? acc.note || "" : "";
+    $("acc-file").value = "";
+
+    const currentBox = $("acc-file-current");
+    if (acc && acc.hasFile) {
+      $("acc-file-name").textContent = acc.fileName || "Arquivo anexado";
+      $("acc-file-download").href = `/api/accounts/${acc.id}/file`;
+      currentBox.classList.remove("hidden");
+    } else {
+      currentBox.classList.add("hidden");
+    }
+
     openModal("account-modal");
     setTimeout(() => $("quick-paste").focus(), 50);
   }
+
+  $("acc-file-remove")?.addEventListener("click", async () => {
+    const id = $("account-id").value;
+    if (!id) return;
+    const ok = await showConfirm(
+      "Remover arquivo",
+      "Deseja remover o arquivo anexado desta conta?",
+      "Remover",
+      true
+    );
+    if (!ok) return;
+    try {
+      await api(`/api/accounts/${id}/file`, { method: "DELETE" });
+      $("acc-file-current").classList.add("hidden");
+      showToast("Arquivo removido!");
+      await loadAccounts();
+    } catch (err) {
+      showToast(err.message);
+    }
+  });
 
   $("btn-add")?.addEventListener("click", () => openAccountModal());
 
@@ -486,20 +526,38 @@
       status: $("acc-status").value,
       note: $("acc-note").value.trim(),
     };
+    const fileInput = $("acc-file");
+    const selectedFile = fileInput?.files?.[0] || null;
+
     try {
+      let savedAccount;
       if (id) {
-        await api(`/api/accounts/${id}`, {
+        savedAccount = await api(`/api/accounts/${id}`, {
           method: "PUT",
           body: JSON.stringify(payload),
         });
-        showToast("Conta atualizada!");
       } else {
-        await api("/api/accounts", {
+        savedAccount = await api("/api/accounts", {
           method: "POST",
           body: JSON.stringify(payload),
         });
-        showToast("Conta adicionada!");
       }
+
+      if (selectedFile && savedAccount?.id) {
+        const fd = new FormData();
+        fd.append("file", selectedFile);
+        const res = await fetch(`/api/accounts/${savedAccount.id}/file`, {
+          method: "POST",
+          credentials: "same-origin",
+          body: fd,
+        });
+        if (!res.ok) {
+          const errData = await res.json().catch(() => ({}));
+          throw new Error(errData.error || "Erro ao enviar arquivo.");
+        }
+      }
+
+      showToast(id ? "Conta atualizada!" : "Conta adicionada!");
       closeModal("account-modal");
       await loadAccounts();
     } catch (err) {

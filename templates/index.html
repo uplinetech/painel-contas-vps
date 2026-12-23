@@ -244,6 +244,18 @@
           <input id="acc-note" type="text" placeholder="Ex.: conta principal, cliente X..." />
         </div>
 
+        <div class="field">
+          <label for="acc-file">Arquivo / Cookie (opcional, máx. 16 MB)</label>
+          <input id="acc-file" type="file" />
+          <div id="acc-file-current" class="current-file hidden">
+            <span id="acc-file-name" class="small muted"></span>
+            <div class="current-file-actions">
+              <a id="acc-file-download" href="#" class="btn btn-secondary btn-sm">Baixar</a>
+              <button type="button" id="acc-file-remove" class="btn btn-danger-outline btn-sm">Remover</button>
+            </div>
+          </div>
+        </div>
+
         <div class="modal-footer">
           <button type="button" class="btn btn-secondary" data-close-modal="account-modal">Cancelar</button>
           <button type="submit" class="btn btn-primary">Salvar</button>
