@@ -159,6 +159,9 @@
         </select>
 
         {% if mode == 'admin' %}
+        <button id="btn-bulk-files" class="btn btn-secondary">
+          + Enviar arquivos
+        </button>
         <button id="btn-bulk-add" class="btn btn-secondary">
           + Importar lista
         </button>
@@ -294,6 +297,34 @@
         <div class="modal-footer">
           <button type="button" class="btn btn-secondary" data-close-modal="bulk-modal">Cancelar</button>
           <button type="submit" class="btn btn-primary">Importar contas</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal: Upload em massa de arquivos -->
+  <div id="bulk-files-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="bulk-files-modal-title">
+    <div class="modal-backdrop" data-close-modal="bulk-files-modal"></div>
+    <div class="modal-content">
+      <div class="modal-header">
+        <h2 id="bulk-files-modal-title">Enviar arquivos em massa</h2>
+        <button type="button" class="icon-btn" data-close-modal="bulk-files-modal" aria-label="Fechar">✕</button>
+      </div>
+      <form id="bulk-files-form">
+        <p class="muted small" style="margin: 0 0 12px; line-height: 1.5;">
+          Cada arquivo será vinculado automaticamente à conta correspondente pelo nome (sem extensão):
+          <br />• <code>joao@email.com.txt</code> (pelo login completo)
+          <br />• <code>joao.json</code> (pelo usuário antes do <code>@</code>)
+          <br />• <code>12.txt</code> ou <code>#12.json</code> (pelo ID da conta)
+        </p>
+        <div class="field">
+          <label for="bulk-files-input">Selecione um ou mais arquivos</label>
+          <input id="bulk-files-input" type="file" multiple required />
+        </div>
+        <div id="bulk-files-result" class="hidden" style="margin-top: 12px; font-size: 0.85rem; line-height: 1.5;"></div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" data-close-modal="bulk-files-modal">Fechar</button>
+          <button type="submit" class="btn btn-primary" id="bulk-files-submit">Enviar e vincular</button>
         </div>
       </form>
     </div>

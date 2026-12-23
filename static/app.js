@@ -565,6 +565,55 @@
     }
   });
 
+  $("btn-bulk-files")?.addEventListener("click", () => {
+    $("bulk-files-input").value = "";
+    $("bulk-files-result").classList.add("hidden");
+    $("bulk-files-result").innerHTML = "";
+    openModal("bulk-files-modal");
+  });
+
+  $("bulk-files-form")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const files = $("bulk-files-input").files;
+    if (!files || files.length === 0) return;
+
+    const btn = $("bulk-files-submit");
+    const resultEl = $("bulk-files-result");
+    btn.disabled = true;
+    btn.textContent = "Enviando...";
+
+    try {
+      const fd = new FormData();
+      for (const f of files) fd.append("files", f);
+
+      const res = await fetch("/api/accounts/files/bulk", {
+        method: "POST",
+        credentials: "same-origin",
+        body: fd,
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || "Erro ao enviar arquivos.");
+
+      const matched = data.matched || [];
+      const unmatched = data.unmatched || [];
+
+      let html = `<div style="color: var(--ativa);"><strong>${matched.length}</strong> arquivo(s) vinculado(s).</div>`;
+      if (unmatched.length > 0) {
+        html += `<div style="color: var(--reposicao); margin-top: 6px;"><strong>${unmatched.length}</strong> sem conta correspondente: ${escapeHtml(unmatched.join(", "))}</div>`;
+      }
+      resultEl.innerHTML = html;
+      resultEl.classList.remove("hidden");
+
+      showToast(`${matched.length} arquivo(s) vinculado(s)!`);
+      await loadAccounts();
+    } catch (err) {
+      showToast(err.message);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "Enviar e vincular";
+    }
+  });
+
   $("btn-bulk-add")?.addEventListener("click", () => {
     $("bulk-textarea").value = "";
     openModal("bulk-modal");

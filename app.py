@@ -580,6 +580,83 @@ def upload_account_file(account_id: int):
     return jsonify(serialize_account(updated))
 
 
+@app.route("/api/accounts/files/bulk", methods=["POST"])
+@admin_required
+def bulk_upload_account_files():
+    files = request.files.getlist("files")
+    if not files:
+        return jsonify({"error": "Nenhum arquivo enviado."}), 400
+
+    db = get_db()
+    rows = db.execute("SELECT id, login, file_stored FROM accounts").fetchall()
+
+    by_id = {str(r["id"]): r for r in rows}
+    by_login = {}
+    by_prefix = {}
+    by_sanitized = {}
+
+    for r in rows:
+        login_low = (r["login"] or "").strip().lower()
+        if not login_low:
+            continue
+        by_login[login_low] = r
+        sanitized = re.sub(r"[^a-z0-9]+", "_", login_low).strip("_")
+        if sanitized:
+            by_sanitized[sanitized] = r
+        if "@" in login_low:
+            prefix = login_low.split("@", 1)[0]
+            if prefix:
+                by_prefix.setdefault(prefix, []).append(r)
+
+    os.makedirs(UPLOAD_DIR, exist_ok=True)
+    now = utc_now()
+    matched = []
+    unmatched = []
+
+    for uploaded in files:
+        if not uploaded or not uploaded.filename:
+            continue
+        original_name = os.path.basename(uploaded.filename).strip()
+        stem = os.path.splitext(original_name)[0].strip().lower()
+        stem_clean = stem.lstrip("#").strip()
+
+        target = None
+        if stem_clean.isdigit() and stem_clean in by_id:
+            target = by_id[stem_clean]
+        elif stem in by_login:
+            target = by_login[stem]
+        elif re.sub(r"[^a-z0-9]+", "_", stem).strip("_") in by_sanitized:
+            target = by_sanitized[re.sub(r"[^a-z0-9]+", "_", stem).strip("_")]
+        elif stem in by_prefix and len(by_prefix[stem]) == 1:
+            target = by_prefix[stem][0]
+
+        if not target:
+            unmatched.append(original_name)
+            continue
+
+        safe_name = secure_filename(original_name) or "arquivo"
+        stored_name = f"{target['id']}_{secrets.token_hex(8)}_{safe_name}"
+        uploaded.save(os.path.join(UPLOAD_DIR, stored_name))
+
+        old_stored = target["file_stored"]
+        if old_stored:
+            old_path = os.path.join(UPLOAD_DIR, os.path.basename(old_stored))
+            if os.path.exists(old_path):
+                try:
+                    os.remove(old_path)
+                except OSError:
+                    pass
+
+        db.execute(
+            "UPDATE accounts SET file_name = ?, file_stored = ?, updated_at = ? WHERE id = ?",
+            (original_name, stored_name, now, target["id"]),
+        )
+        matched.append({"file": original_name, "id": target["id"], "login": target["login"]})
+
+    db.commit()
+    return jsonify({"matched": matched, "unmatched": unmatched})
+
+
 @app.route("/api/accounts/<int:account_id>/file", methods=["DELETE"])
 @admin_required
 def delete_account_file(account_id: int):
